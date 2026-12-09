@@ -117,15 +117,15 @@ def test_terminal_paste_wrappers_are_trimmed_without_rewriting_internal_input():
 
 
 @pytest.mark.parametrize('certificate_status',[0,1])
-def test_standalone_stops_and_restores_nginx_even_when_acme_fails(tmp_path,certificate_status):
+def test_webroot_leaves_nginx_running_even_when_acme_fails(tmp_path,certificate_status):
     log=tmp_path/'commands'
     command='source "$1"\nDOMAIN=dashboard.example.com; EMAIL=admin@example.com\nlog_path=$2; certificate_result=$3\nsystemctl() { printf \'systemctl %s\\n\' "$*" >>"$log_path"; }\ncertbot() { printf \'certbot %s\\n\' "$*" >>"$log_path"; return "$certificate_result"; }\nobtain_certificate\n'
     result=subprocess.run(['bash','-c',command,'probe',str(ROOT/'install.sh'),str(log),str(certificate_status)],capture_output=True,text=True)
     assert result.returncode==certificate_status,result.stderr
     commands=log.read_text().splitlines()
-    assert commands[0]=='systemctl stop nginx'
-    assert '--standalone --preferred-challenges http' in commands[1] and '--webroot' not in commands[1]
-    assert commands[2]=='systemctl start nginx'
+    assert len(commands) == 1
+    assert commands[0].startswith('certbot certonly ')
+    assert '--webroot --webroot-path /var/lib/30na/acme' in commands[0]
 
 
 def test_interactive_prompts_accept_normal_email_in_a_real_terminal():
