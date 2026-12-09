@@ -178,13 +178,14 @@ PROFILE
     as_sandbox docker image inspect "$IMAGE" >/dev/null
 }
 obtain_certificate() {
-    # Standalone must own port 80. Restore our Nginx even if ACME fails.
-    systemctl stop nginx
-    local certificate_status=0
-    certbot certonly --non-interactive --agree-tos --email "$EMAIL" --standalone --preferred-challenges http \
-        --domain "$DOMAIN" --cert-name 30na-dashboard --keep-until-expiring || certificate_status=$?
-    systemctl start nginx
-    [[ $certificate_status == 0 ]] || return "$certificate_status"
+    local renewal=/etc/letsencrypt/renewal/30na-dashboard.conf
+    if [[ -f $renewal ]] && grep -Eq '^authenticator[[:space:]]*=[[:space:]]*standalone[[:space:]]*$' "$renewal"; then
+        certbot reconfigure --non-interactive --cert-name 30na-dashboard \
+            --webroot --webroot-path /var/lib/30na/acme
+    fi
+    certbot certonly --non-interactive --agree-tos --email "$EMAIL" --webroot \
+        --webroot-path /var/lib/30na/acme --preferred-challenges http \
+        --domain "$DOMAIN" --cert-name 30na-dashboard --keep-until-expiring
 }
 certificates() {
     install -d -m 0755 "$CONFIG/ca" /var/lib/30na/acme
@@ -215,13 +216,9 @@ certificates() {
     say 'Obtaining the public certificate; DNS must point to this VPS and the cloud firewall must allow TCP 80/443.'
     obtain_certificate
     "$APP/.venv/bin/python" "$APP/scripts/deployment/provision.py" --domain "$DOMAIN" --image "$IMAGE" --sandbox-uid "$SANDBOX_UID" --public-tls
-    install -d -m 0755 /etc/letsencrypt/renewal-hooks/{pre,post,deploy}
-    # Older webroot certificates retain their stored renewal method until reconfigured.
-    if grep -Eq '^authenticator[[:space:]]*=[[:space:]]*standalone[[:space:]]*$' /etc/letsencrypt/renewal/30na-dashboard.conf; then
-        printf '#!/bin/sh\nset -eu\n/bin/systemctl stop nginx\n' >/etc/letsencrypt/renewal-hooks/pre/30na-nginx
-        printf '#!/bin/sh\nset -eu\n/usr/sbin/nginx -t\n/bin/systemctl start nginx\n' >/etc/letsencrypt/renewal-hooks/post/30na-nginx
-        chmod 0755 /etc/letsencrypt/renewal-hooks/{pre,post}/30na-nginx
-    fi
+    install -d -m 0755 /etc/letsencrypt/renewal-hooks/deploy
+    # Remove the installer-owned standalone hooks after switching the lineage.
+    rm -f /etc/letsencrypt/renewal-hooks/{pre,post}/30na-nginx
     printf '#!/bin/sh\nset -eu\n/usr/sbin/nginx -t\nif /bin/systemctl is-active --quiet nginx; then /bin/systemctl reload nginx; fi\n' >/etc/letsencrypt/renewal-hooks/deploy/30na-nginx
     chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/30na-nginx
     systemctl enable --now certbot.timer
